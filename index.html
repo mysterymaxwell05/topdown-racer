@@ -33,7 +33,7 @@ RR.DRIFT = RR.HANDLE;      // old name (kept for the tuning tools)
 RR.COUNT_LEAD = 0.5;       // quiet grid time before the buzzer
 RR.COUNT_STEP = 0.5;       // buzzer beeps every 0.5 s (measured from buzz_full: 0.04/0.55/1.04/1.54 s)       // fixed simulation step (render-rate independent)
 RR.LAPS = 3;               // [observed] HUD "1/3"
-RR.VERSION = '2.2.0';
+RR.VERSION = '2.3.0';
 RR.AI_DRIFT = { grip: 1, turn: 1, brake: 1, bendFrom: 0.2, bendSpan: 0.35, minSpeed: 100, edge: 0.92 };   // bots slide only in real corners, ease off near the road edge   // bots: lower grip / sharper turn-in = more sliding in corners
 RR.RUBBER = { close: 160, ramp: 200, boost: 0.035, rival: 0.02 };   // world units behind the bot that count as 'close'; max extra pace
 
@@ -3846,6 +3846,7 @@ function optionsButtons(back) {
       B(190, 243, 100, 22, 'Back', back),
       B(20, 46, 120, 24, 'Name: ' + (myName() || 'not set'), () => askName(), { blue: 1 }),
       ...(state.paused ? [] : [B(20, 76, 120, 24, 'Play Tutorial', () => startTutorial(), { blue: 1 })]),
+      B(20, 106, 120, 24, 'Voice Chat: ' + ({ ptt: RR.MOBILE ? 'Tap Mic' : 'Hold V', open: 'Open Mic', off: 'Off' })[vcfg().mode], () => { const o = ['ptt', 'open', 'off'], C = vcfg(); C.mode = o[(o.indexOf(C.mode) + 1) % 3]; persist(); setTrack(); chatPanelVoice(); notice({ ptt: RR.MOBILE ? 'Voice chat: tap the mic button to talk\nin online and Wi-Fi games.' : 'Voice chat: hold V (or click the right stick)\nto talk in online and Wi-Fi games.', open: 'Voice chat: open mic.\nYour mic is on whenever you are in a game.', off: 'Voice chat is off.' }[C.mode]); }, { blue: 1 }),
   ];
 }
 function askConfirm(text, yesLabel, yes, noLabel, no) { state.confirm = { text, yesLabel, yes, noLabel, no }; state.focus = 0; A.play('back'); }
@@ -3973,7 +3974,7 @@ function buttonsLandscape() {
 // Phone (portrait 270x480) positions, by screen, in the same order as the landscape lists.
 const PORTRAIT = {
   menu: [[14, 230, 116, 38], [140, 230, 116, 38], [14, 280, 116, 38], [140, 280, 116, 38], [14, 330, 116, 38], [140, 330, 116, 38], [4, 4, 92, 20], [174, 4, 92, 20], [4, 454, 56, 22], [64, 454, 74, 22], [186, 454, 80, 22], [142, 454, 40, 22], [14, 384, 116, 30], [140, 384, 116, 30]],
-  options: [[45, 56, 180, 28], [45, 88, 180, 28], [45, 120, 180, 28], [45, 152, 180, 28], [45, 184, 180, 28], [45, 222, 180, 26], [45, 254, 180, 26], [65, 292, 140, 28], [85, 430, 100, 32], [65, 330, 140, 28], [65, 364, 140, 28]],
+  options: [[45, 56, 180, 28], [45, 88, 180, 28], [45, 120, 180, 28], [45, 152, 180, 28], [45, 184, 180, 28], [45, 222, 180, 26], [45, 254, 180, 26], [65, 292, 140, 28], [85, 430, 100, 32], [65, 330, 140, 28], [65, 364, 140, 28], [65, 398, 140, 28]],
   carselect: [[33, 262, 60, 44], [105, 262, 60, 44], [177, 262, 60, 44], [33, 322, 60, 44], [105, 322, 60, 44], [177, 322, 60, 44], [10, 424, 80, 40], [130, 418, 130, 48]],
   race: [[65, 146, 140, 34], [65, 188, 140, 34], [65, 230, 140, 34], [65, 272, 140, 34], [65, 314, 140, 34], [35, 358, 200, 32]],
   results: [[8, 424, 76, 40], [92, 424, 76, 40], [176, 418, 86, 48], [8, 372, 160, 40]],
@@ -4323,6 +4324,7 @@ function netApply(m) {
   else if (m.type === 'pk') { const p = net && race.pickups[m.i]; if (p && p.active) { p.active = false; p.t = RR.PICKUP_RESPAWN; } }
   else if (m.type === 'fin') { const c = puppet(m.id); if (c) c.netFin = m.t; if (state.result && state.result.mode === 'net') state.result.times[m.id] = m.t; }
   else if (m.type === 'chat') addChat(m.id, m.text);
+  else if (m.type === 'vsig') voiceIncoming(m);
   else if (m.type === 'back') { if (state.screen === 'results' || state.screen === 'race') { state.race = null; state.screen = 'netwait'; state.focus = 0; } }
   else if (m.type === 'left') { netMarkLeft(m.who); addChat(-1, pname(m.who) + ' left'); }
   else if (m.type === 'bye' && NET.role !== 'host') netLost('The host closed the room.');
@@ -4356,7 +4358,7 @@ function netCloseAll() {
   NET.peers.forEach(kill); if (NET.host) kill(NET.host);
   if (NET.es) { NET.es.close(); NET.es = null; }
   NET.peers = []; NET.host = null; NET.roster = {}; NET.rosterList = []; NET.nextId = 1; NET.myId = 0; NET.role = null; state.net = false;
-  chatPanel(false);
+  chatPanel(false); voiceStop();
 }
 function netLost(msg) { if (!state.net && !NET.ok) return; netCloseAll(); state.race = null; netOverlayClose(); go('menu'); notice('Online Play: ' + msg); }
 function netCarBack() {   // online: Back from choosing a car stays in the server
@@ -4477,7 +4479,8 @@ function chatPanel(show, small) {
     '<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px"><select id="rr-pre" style="flex:1;font:13px sans-serif;border-radius:6px">' + opts + '</select>' +
     '<button id="rr-s1" style="font:bold 12px sans-serif;border-radius:6px;background:#2742b8;color:#fff;border:1px solid #9fb3ff;padding:3px 7px;white-space:nowrap;min-width:30px" title="Send">' + (RR.MOBILE ? 'Send' : 'Q') + '</button></div>' +
     '<div style="display:flex;gap:4px;align-items:center"><input id="rr-cus" maxlength="40" placeholder="write your own quick chat" style="flex:1;font:13px sans-serif;border-radius:6px;padding:2px 5px">' +
-    '<button id="rr-s2" style="font:bold 12px sans-serif;border-radius:6px;background:#1f8a2e;color:#fff;border:1px solid #9fb3ff;padding:3px 7px;white-space:nowrap;min-width:30px" title="Send">' + (RR.MOBILE ? 'Send' : 'E') + '</button></div></div>';
+    '<button id="rr-s2" style="font:bold 12px sans-serif;border-radius:6px;background:#1f8a2e;color:#fff;border:1px solid #9fb3ff;padding:3px 7px;white-space:nowrap;min-width:30px" title="Send">' + (RR.MOBILE ? 'Send' : 'E') + '</button></div>' +
+    '<div id="rr-voice" style="margin-top:5px;padding-top:4px;border-top:1px solid #3a52b8;font-size:12px"></div></div>';
   document.body.appendChild(p); p.small = ''; if (small) { p.small = null; chatPanel(true, small); }
   const pre = p.querySelector('#rr-pre'), cus = p.querySelector('#rr-cus');
   if (!save.chatPreset) save.chatPreset = CHAT_PRESETS[1];
@@ -4486,7 +4489,7 @@ function chatPanel(show, small) {
   cus.oninput = () => { save.chatCustom = cus.value; persist(); };
   cus.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { sendChat('custom'); cus.blur(); } };
   p.querySelector('#rr-s1').onclick = () => sendChat('preset'); p.querySelector('#rr-s2').onclick = () => sendChat('custom');
-  chatPanelRefresh();
+  chatPanelRefresh(); chatPanelVoice();
 }
 function chatPanelRefresh() {
   const l = document.getElementById('rr-log'); if (!l) return;
@@ -4494,6 +4497,141 @@ function chatPanelRefresh() {
     : '<div><b style="color:' + (c.id === NET.myId ? '#ffcf40' : '#9fe9ff') + '">' + (c.id === NET.myId ? (myName() || 'You') : pname(c.id)) + ':</b> ' + escHtml(c.text) + '</div>').join('') || '<div style="color:#9fb3ff">' + (RR.MOBILE ? 'Quick chat - tap Send' : 'Chat: T to type, Q / E quick chats') + '</div>';
 }
 function escHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+// ---- voice chat (ported from Vaporwing) ----
+// Every pair of players gets a direct WebRTC audio link (full mesh, up to 8 racers).
+// Set-up messages ride the existing game connection (the host passes them on), so no extra server is needed.
+// Push-to-talk (V / right-stick click / phone mic button) or open mic; hear everyone, or by distance in races;
+// per-player volume and mute in the chat panel; speaking indicators.
+const VOICE = { peers: new Map(), local: null, ctx: null, out: null, talking: false, micLevel: 0, error: '', started: false, early: [] };
+function vcfg() { return save.vc || (save.vc = { mode: 'ptt', vol: 10, hearing: 'all', prefs: {} }); }
+function voiceOn() { return vcfg().mode !== 'off'; }
+function voiceStart() {
+  if (!voiceOn() || VOICE.started) return; VOICE.started = true;
+  A.init(); const ctx = A.ctx; if (!ctx) { VOICE.started = false; return; } VOICE.ctx = ctx;
+  if (!VOICE.out) { VOICE.out = ctx.createGain(); VOICE.out.connect(ctx.destination); }
+  let done; VOICE.ready = new Promise(r => done = r);
+  const fin = () => { done(); setTrack(); VOICE.early.splice(0).forEach(m => voiceSignal(m.id, m.d)); voiceSync(); chatPanelVoice(); };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { VOICE.error = 'This browser cannot use a microphone. You can still hear others.'; fin(); return; }
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(st => {
+    if (!VOICE.started) { st.getTracks().forEach(t => t.stop()); return; }
+    VOICE.local = st; const src = ctx.createMediaStreamSource(st); VOICE.micAn = ctx.createAnalyser(); VOICE.micAn.fftSize = 512; src.connect(VOICE.micAn); VOICE.error = ''; fin();
+  }).catch(e => { VOICE.local = null; VOICE.error = 'Microphone not available (' + (e.name || 'blocked') + '). You can still hear others.'; fin(); });
+}
+function voiceStop() { for (const id of [...VOICE.peers.keys()]) voiceDrop(id); if (VOICE.local) VOICE.local.getTracks().forEach(t => t.stop()); VOICE.local = null; VOICE.started = false; VOICE.talking = false; VOICE.early = []; VOICE.sess = {}; VOICE.lastMode = null; micButton(false); chatPanelVoice(); const s = document.getElementById('rr-vtalk'); if (s) s.remove(); }
+function setTrack() { const on = vcfg().mode === 'open' || (vcfg().mode === 'ptt' && VOICE.talking); if (VOICE.local) VOICE.local.getAudioTracks().forEach(t => t.enabled = on); }
+function setTalking(on) { if (VOICE.talking === on) return; VOICE.talking = on; setTrack(); }
+// one link per other racer in the room; the lower id makes the offer so both sides never offer at once
+function voiceSync() {
+  if (!VOICE.started) return; const ids = (NET.rosterList || []).map(p => p.id).filter(id => id !== NET.myId);
+  for (const id of [...VOICE.peers.keys()]) if (!ids.includes(id)) voiceDrop(id);
+  for (const id of ids) if (!VOICE.peers.has(id) && NET.myId < id) voiceCall(id);
+}
+function voicePeer(id) {
+  let P = VOICE.peers.get(id); if (P) return P;
+  const pc = new RTCPeerConnection({ iceServers: RR.ICE_SERVERS }); P = { pc, id, level: 0, gain: null };
+  if (VOICE.local) VOICE.local.getAudioTracks().forEach(t => pc.addTrack(t, VOICE.local)); else pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.onicecandidate = e => { if (e.candidate) netEvent({ type: 'vsig', to: id, d: { c: e.candidate.toJSON() } }); };
+  pc.ontrack = e => voiceAttach(P, e.streams[0] || new MediaStream([e.track]));
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { voiceDrop(id); if (NET.myId < id) setTimeout(() => { if (VOICE.started) voiceCall(id); }, 1500); } chatPanelVoice(); };
+  VOICE.peers.set(id, P); return P;
+}
+async function voiceCall(id) { const P = voicePeer(id); try { const o = await P.pc.createOffer(); await P.pc.setLocalDescription(o); netEvent({ type: 'vsig', to: id, d: { sdp: P.pc.localDescription.toJSON() } }); } catch (e) {} }
+function voiceIncoming(m) { if (m.to !== NET.myId) return; if (VOICE.started) voiceSignal(m.id, m.d); else if (voiceOn()) VOICE.early.push(m); }
+async function voiceSignal(from, d) {
+  if (!VOICE.started || !d) return; await VOICE.ready; if (!VOICE.started) return; const P = voicePeer(from);
+  try {
+    if (d.sdp) { await P.pc.setRemoteDescription(d.sdp); if (d.sdp.type === 'offer') { await P.pc.setLocalDescription(await P.pc.createAnswer()); netEvent({ type: 'vsig', to: from, d: { sdp: P.pc.localDescription.toJSON() } }); } (P.queued || []).forEach(c => P.pc.addIceCandidate(c).catch(() => {})); P.queued = []; }
+    else if (d.c) { if (P.pc.remoteDescription) await P.pc.addIceCandidate(d.c); else (P.queued = P.queued || []).push(d.c); }
+  } catch (e) {}
+}
+function voiceAttach(P, stream) {
+  if (P.stream === stream) return; P.stream = stream; const ctx = VOICE.ctx;
+  const el = new Audio(); el.srcObject = stream; el.muted = true; el.play().catch(() => {}); P.el = el;   // Chrome needs the stream on an element before Web Audio receives it
+  const src = ctx.createMediaStreamSource(stream); P.gain = ctx.createGain(); P.pan = ctx.createStereoPanner(); P.an = ctx.createAnalyser(); P.an.fftSize = 512;
+  src.connect(P.an); src.connect(P.gain); P.gain.connect(P.pan); P.pan.connect(VOICE.out);
+  chatPanelVoice();
+}
+function voiceDrop(id) { const P = VOICE.peers.get(id); if (!P) return; try { P.pc.close(); if (P.gain) P.gain.disconnect(); if (P.el) P.el.srcObject = null; } catch (e) {} VOICE.peers.delete(id); }
+const vRms = an => { if (!an) return 0; const b = new Uint8Array(an.fftSize); an.getByteTimeDomainData(b); let s = 0; for (let i = 0; i < b.length; i++) { const v = (b[i] - 128) / 128; s += v * v; } return Math.sqrt(s / b.length); };
+// per-player volume/mute, saved by name; a player's name can arrive after they join, so carry the setting over when it does
+function vPref(id) {
+  const nm = pname(id).replace(/ \[.*\]$/, ''), P = vcfg().prefs, S = VOICE.sess || (VOICE.sess = {}); let o = S[id];
+  if (!o || (o.nm !== nm && !/^P\d+$/.test(o.nm))) o = S[id] = { nm, p: P[nm] || (P[nm] = { vol: 10, muted: false }) };
+  else if (o.nm !== nm) { if (/^P\d+$/.test(o.nm)) delete P[o.nm]; P[nm] = o.p; o.nm = nm; }
+  return o.p;
+}
+// every frame: start/stop, push-to-talk, volumes (per player, mute, distance) and who is speaking
+function voiceTick(dt) {
+  const want = state.net && NET.ok && voiceOn() && (NET.rosterList || []).length > 1;
+  if (want && !VOICE.started) voiceStart(); else if (!want && VOICE.started && (!state.net || !voiceOn())) voiceStop();
+  if (!VOICE.started || !VOICE.ctx) return;
+  const C = vcfg(), t = VOICE.ctx.currentTime;
+  if (C.mode !== VOICE.lastMode) { VOICE.lastMode = C.mode; if (C.mode !== 'ptt') VOICE.talking = false; setTrack(); }
+  if (C.mode === 'ptt' && !RR.MOBILE) { const pad = padList().some(p => p.buttons[11] && p.buttons[11].pressed); setTalking(!!keys.KeyV || pad); }
+  micButton(RR.MOBILE && C.mode === 'ptt' && state.screen === 'race');
+  VOICE.out.gain.setTargetAtTime(C.vol / 10, t, 0.1);
+  VOICE.micLevel = (C.mode === 'open' || VOICE.talking) ? vRms(VOICE.micAn) : 0;
+  const race = state.race && state.race.mode === 'net' && state.screen === 'race' ? state.race : null, me = race && race.cars.find(c => c.player === 0);
+  for (const P of VOICE.peers.values()) {
+    if (!P.gain) continue; const pr = vPref(P.id); let g = (pr.vol / 10) * (pr.muted ? 0 : 1), pan = 0;
+    if (C.hearing === 'distance' && race && me) { const c = race.cars.find(k => k.netId === P.id); if (c) { const d = Math.hypot(c.x - me.x, c.y - me.y); g *= Math.max(0.12, Math.min(1, 1.2 - d / 420)); pan = Math.max(-0.8, Math.min(0.8, (c.x - me.x) / 260)); } }
+    P.gain.gain.setTargetAtTime(g * 1.6, t, 0.08); P.pan.pan.setTargetAtTime(pan, t, 0.1); P.level = pr.muted ? 0 : vRms(P.an);
+  }
+  if ((VOICE.uiT = (VOICE.uiT || 0) + dt) > 0.1) { VOICE.uiT = 0; voiceIndicators(); }
+}
+const speaking = id => id === NET.myId ? VOICE.micLevel > 0.02 : ((VOICE.peers.get(id) || {}).level || 0) > 0.02;
+const voiceConnected = id => { const P = VOICE.peers.get(id); return !!(P && P.gain && P.pc.connectionState === 'connected'); };
+// phone: tap-to-talk toggle (both thumbs are busy steering, so it's a toggle rather than hold)
+function micButton(show) {
+  let b = document.getElementById('rr-mic');
+  if (!show) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement('button'); b.id = 'rr-mic';
+    b.style.cssText = 'position:fixed;right:8px;top:38%;z-index:46;width:54px;height:54px;border-radius:50%;font:24px sans-serif;border:2px solid #9fb3ff;color:#fff;touch-action:manipulation';
+    const tap = e => { e.preventDefault(); e.stopPropagation(); setTalking(!VOICE.talking); };
+    b.addEventListener('touchstart', tap, { passive: false }); b.addEventListener('click', tap);
+    document.body.appendChild(b);
+  }
+  const on = VOICE.talking && VOICE.local; b.textContent = VOICE.local ? '🎙' : '🔇';
+  b.style.background = on ? 'rgba(31,138,46,0.92)' : 'rgba(13,26,74,0.8)'; b.style.boxShadow = on ? '0 0 12px #7dff9a' : 'none';
+  b.title = VOICE.local ? (on ? 'Mic on - tap to mute' : 'Mic off - tap to talk') : 'Microphone blocked';
+}
+// chat panel section: one row per other racer (speaking light, volume, mute) + who is talking
+function chatPanelVoice() {
+  const box = document.getElementById('rr-voice'); if (!box) return;
+  const C = vcfg();
+  if (C.mode === 'off') { box.innerHTML = '<div style="color:#9fb3ff">Voice chat is off (Options)</div>'; return; }
+  const others = (NET.rosterList || []).filter(p => p.id !== NET.myId);
+  const hint = C.mode === 'open' ? 'Open mic' : RR.MOBILE ? 'Tap to talk' : 'Hold V to talk';
+  let h = '<div style="display:flex;gap:4px;align-items:center;color:#9fb3ff"><span style="flex:1"><span class="vspk" data-v="' + NET.myId + '" style="opacity:.25">🔊</span> Voice: ' + hint + '</span>' +
+    (RR.MOBILE && C.mode === 'ptt' ? '<button id="rr-ptalk" style="font:bold 11px sans-serif;border-radius:5px;padding:2px 6px;border:1px solid #7dff9a;color:#fff;background:' + (VOICE.talking && VOICE.local ? '#1f8a2e' : '#0d1a4a') + '">🎙 ' + (VOICE.talking && VOICE.local ? 'ON' : 'Talk') + '</button>' : '') +
+    '<input type="range" min="0" max="20" value="' + C.vol + '" id="rr-vvol" title="Voice volume" style="width:58px">' +
+    '<button id="rr-vhear" title="Hear everyone at full volume, or by distance during races" style="font:bold 10px sans-serif;border-radius:5px;padding:1px 4px;border:1px solid #9fb3ff;color:#fff;background:#2742b8">' + (C.hearing === 'distance' ? 'Near' : 'All') + '</button></div>';
+  if (VOICE.error) h += '<div style="color:#ff9a6b;font-size:11px">' + escHtml(VOICE.error) + '</div>';
+  for (const p of others) {
+    const pr = vPref(p.id), ok = voiceConnected(p.id);
+    h += '<div style="display:flex;gap:4px;align-items:center;margin-top:2px"><span class="vspk" data-v="' + p.id + '" style="opacity:.25">🔊</span>' +
+      '<span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:' + (ok ? '#9fe9ff' : '#7381b8') + '">' + escHtml(pname(p.id)) + (ok ? '' : ' …') + '</span>' +
+      '<input type="range" min="0" max="20" value="' + pr.vol + '" data-vol="' + p.id + '" style="width:58px">' +
+      '<button data-mute="' + p.id + '" style="font:bold 10px sans-serif;border-radius:5px;padding:1px 4px;border:1px solid #9fb3ff;color:#fff;background:' + (pr.muted ? '#a3261c' : '#2742b8') + '">' + (pr.muted ? 'MUTED' : 'Mute') + '</button></div>';
+  }
+  box.innerHTML = h;
+  const vv = box.querySelector('#rr-vvol'); vv.oninput = () => { C.vol = +vv.value; persist(); }; vv.onkeydown = e => e.stopPropagation();
+  const pt = box.querySelector('#rr-ptalk'); if (pt) pt.onclick = () => { setTalking(!VOICE.talking); chatPanelVoice(); };
+  box.querySelector('#rr-vhear').onclick = () => { C.hearing = C.hearing === 'distance' ? 'all' : 'distance'; persist(); chatPanelVoice(); };
+  box.querySelectorAll('[data-vol]').forEach(el => { el.oninput = () => { vPref(+el.dataset.vol).vol = +el.value; persist(); }; el.onkeydown = e => e.stopPropagation(); });
+  box.querySelectorAll('[data-mute]').forEach(el => { el.onclick = () => { const pr = vPref(+el.dataset.mute); pr.muted = !pr.muted; persist(); chatPanelVoice(); }; });
+  VOICE.panelKey = others.map(p => p.id + (voiceConnected(p.id) ? 'c' : '')).join() + C.mode + !!VOICE.error + !!VOICE.talking;
+}
+function voiceIndicators() {
+  const others = (NET.rosterList || []).filter(p => p.id !== NET.myId), key = others.map(p => p.id + (voiceConnected(p.id) ? 'c' : '')).join() + vcfg().mode + !!VOICE.error + !!VOICE.talking;
+  if (key !== VOICE.panelKey) chatPanelVoice();
+  document.querySelectorAll('.vspk').forEach(e => { e.style.opacity = speaking(+e.dataset.v) ? 1 : 0.25; });
+  let s = document.getElementById('rr-vtalk');
+  if (!s) { s = document.createElement('div'); s.id = 'rr-vtalk'; s.style.cssText = 'position:fixed;left:50%;top:' + (RR.MOBILE ? '64px' : '42px') + ';transform:translateX(-50%);z-index:44;pointer-events:none;background:rgba(5,10,40,0.78);border:1px solid #7dff9a;border-radius:8px;padding:2px 9px;font:bold 12px "Trebuchet MS",sans-serif;color:#7dff9a;white-space:nowrap;display:none'; document.body.appendChild(s); }
+  { const names = (NET.rosterList || []).filter(p => speaking(p.id)).map(p => p.id === NET.myId ? 'You' : pname(p.id)); s.textContent = names.length ? '🔊 ' + names.join(', ') : ''; s.style.display = names.length ? '' : 'none'; }
+}
+
 // ---- pairing screen ----
 function netOverlayClose() { if (NET.overlay) { NET.overlay.remove(); NET.overlay = null; } }
 function netOverlayRefresh() { if (NET.overlay && NET.overlay.refresh) NET.overlay.refresh(); }
@@ -5508,6 +5646,7 @@ function tick(dt) {
   if (state.spectate && state.screen !== 'race') state.spectate = false;
   chatPanel(state.net && ['carselect', 'trackselect', 'netwait', 'results', 'race'].includes(state.screen) && !state.notice && !(RR.MOBILE && ['trackselect', 'results', 'race'].includes(state.screen)), state.screen === 'trackselect' || state.screen === 'race' ? 'bl' : state.screen === 'results' ? 'bc' : '');
   if (state.songToast) state.songToast.t -= dt;
+  voiceTick(dt);
   pollPadsForMenu(dt); if (state.padToast) state.padToast.t -= dt;
   if (state.screen === 'cutscene' && state.cut) { state.cut.update(dt); if (state.cut.done) endCut(); }
   A.setPaused(state.screen === 'race' && state.paused);
@@ -5963,7 +6102,7 @@ window.addEventListener('pagehide', () => { if (NET.role === 'host' && ROOMS.lis
 
 // ---------------- test / debug hooks ----------------
 RR.test = {
-  save: () => save, persist, go, net: { hostRoom: (c, m) => hostRoom(c, m), joinRoom: c => joinRoom(c, t => { window.__netStatus = t; }), state: () => ({ ok: NET.ok, role: NET.role, room: NET.room, myId: NET.myId, peers: NET.peers.length, roster: NET.rosterList, chat: NET.chat.map(c => c.id + ':' + c.text) }), toCars: () => { state.net = true; NET.ok = true; netOverlayClose(); go('carselect'); }, chat: w => sendChat(w), pickCustom: d => netPickRace(-1, d) }, pickCar: () => pickCar(), camp: { open: () => openCamp(), pick: k => campPick(k), start: k => { state.campK = k; startCampRace(); }, beat: list => { campSave().beaten = list; persist(); }, cut: () => state.cut && { i: state.cut.i, n: state.cut.shots.length, kind: state.cut.shot().kind } }, playCustom: (d, h) => playCustom(d, h), activate: i => activate(buttons()[i]), loadGhost: i => loadGhost(i), buttonsList: () => buttons().map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })), startRace: (ti, seed, opts) => { if (opts) Object.assign(state, opts); startRace(ti, seed); },
+  voice: () => VOICE, kbd: () => keys, netOv: () => !!NET.overlay, save: () => save, persist, go, net: { hostRoom: (c, m) => hostRoom(c, m), joinRoom: c => joinRoom(c, t => { window.__netStatus = t; }), state: () => ({ ok: NET.ok, role: NET.role, room: NET.room, myId: NET.myId, peers: NET.peers.length, roster: NET.rosterList, chat: NET.chat.map(c => c.id + ':' + c.text) }), toCars: () => { state.net = true; NET.ok = true; netOverlayClose(); go('carselect'); }, chat: w => sendChat(w), pickCustom: d => netPickRace(-1, d) }, pickCar: () => pickCar(), camp: { open: () => openCamp(), pick: k => campPick(k), start: k => { state.campK = k; startCampRace(); }, beat: list => { campSave().beaten = list; persist(); }, cut: () => state.cut && { i: state.cut.i, n: state.cut.shots.length, kind: state.cut.shot().kind } }, playCustom: (d, h) => playCustom(d, h), activate: i => activate(buttons()[i]), loadGhost: i => loadGhost(i), buttonsList: () => buttons().map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })), startRace: (ti, seed, opts) => { if (opts) Object.assign(state, opts); startRace(ti, seed); },
   // run the current race headless with every car (incl. players) autopiloted
   simulate(seconds, autopilotPlayers) {
     const race = state.race; if (autopilotPlayers) race.cars.forEach(c => c.ai = true);
