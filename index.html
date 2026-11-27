@@ -33,7 +33,7 @@ RR.DRIFT = RR.HANDLE;      // old name (kept for the tuning tools)
 RR.COUNT_LEAD = 0.5;       // quiet grid time before the buzzer
 RR.COUNT_STEP = 0.5;       // buzzer beeps every 0.5 s (measured from buzz_full: 0.04/0.55/1.04/1.54 s)       // fixed simulation step (render-rate independent)
 RR.LAPS = 3;               // [observed] HUD "1/3"
-RR.VERSION = '2.3.0';
+RR.VERSION = '2.4.0';
 RR.AI_DRIFT = { grip: 1, turn: 1, brake: 1, bendFrom: 0.2, bendSpan: 0.35, minSpeed: 100, edge: 0.92 };   // bots slide only in real corners, ease off near the road edge   // bots: lower grip / sharper turn-in = more sliding in corners
 RR.RUBBER = { close: 160, ramp: 200, boost: 0.035, rival: 0.02 };   // world units behind the bot that count as 'close'; max extra pace
 
@@ -122,6 +122,9 @@ RR.CARS.push(
   { id: 14, name: 'Nissan Skyline GT-R', body: 'r34', B: '#3b2a6e', b: '#1e1440', L: '#7a62c8', A: '#c8ccd4', a: '#6a6e78', ts: 3, ac: 3, ti: 3, camp: 8 },
 );
 RR.CARS.forEach(c => { const L = RR.STAT_LV; c.top = L.top[c.ts - 1]; c.acc = L.acc[c.ac - 1]; c.grip = L.grip[c.ti - 1]; c.turn = L.turn[c.ti - 1]; });
+RR.STARTER_PACE = { top: 1.06, acc: 1.12 };   // v2.4: the 6 starter cars back to the old Team Red feel (Red 250 -> 265 top); bots speed up to match in their races
+RR.CARS.forEach(c => { if (c.camp == null) { c.top *= RR.STARTER_PACE.top; c.acc *= RR.STARTER_PACE.acc; } });
+RR.racePace = carIds => carIds.some(id => RR.CARS[id] && RR.CARS[id].camp == null) && !carIds.some(id => RR.CARS[id] && RR.CARS[id].camp != null) ? RR.STARTER_PACE.top : 1;
 RR.AI_CAR_BOOST = 0.01;    // bot pace +1% per star your car has above the starting cars (playtest 11: 2.2% was too hard)
 RR.CAR_ORDER = [5, 0, 1, 4, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14];   // car-select order: the 6 race cars, then the campaign cars
 RR.AI_STATS = { top: 259, acc: 140, grip: 405, turn: 3.0 };   // bots ~2% gentler than before, since the starting cars are slower than the old Red
@@ -1416,7 +1419,7 @@ function modeRace(race, opts) {
       const liv = b.car != null ? RR.CARS[b.car] : RR.AI_LIVERIES[b.ai % RR.AI_LIVERIES.length], g = T.grid[b.slot];
       let car;
       if (opts.botHost) {
-        car = makeCar(liv, RR.AI_STATS, RR.aiScaleForRace(diffRace) * (0.90 + race.rnd() * 0.14), g); car.ai = true; car.player = -1;
+        car = makeCar(liv, RR.AI_STATS, RR.aiScaleForRace(diffRace) * RR.racePace(opts.netPlayers.map(p => p.car)) * (0.90 + race.rnd() * 0.14), g); car.ai = true; car.player = -1;
         car.aiOffset = (race.rnd() - 0.5) * T.W * 0.45; car.aiLook = 0.8 + race.rnd() * 0.45; car.aiBrave = 0.85 + race.rnd() * 0.3; car.aiWeave = race.rnd() * 6.28; car.aiCut = 0.15 + race.rnd() * 0.3;
       } else { car = makeCar(liv, liv, 1.0, g); car.player = -1; car.ai = false; car.puppet = 'remote'; car.netBuf = []; }
       Object.assign(car, { gridSlot: b.slot, id: race.cars.length, carId: b.car != null ? b.car : -1, netId: b.id, netBot: true });
@@ -1482,7 +1485,7 @@ RR.createRace = function (opts) {
   // bots push harder when you bring a better car (playtest 10: good cars made races too easy)
   const bestCar = Math.max(...opts.players.map(p => { const c = RR.CARS[p.carId]; return c.ts + c.ac + c.ti; }));
   const diffRace = def ? ({ easy: 0, normal: 8, hard: 17 })[def.diff || 'normal'] : opts.trackIndex;
-  const aiScale = RR.aiScaleForRace(diffRace) * (1 + RR.AI_CAR_BOOST * Math.max(0, bestCar - 5));
+  const aiScale = RR.aiScaleForRace(diffRace) * (1 + RR.AI_CAR_BOOST * Math.max(0, bestCar - 5)) * RR.racePace(opts.players.map(p => p.carId));
   const nBots = opts.rival ? 1 : def ? Math.max(0, Math.min(race.twoPlayer ? 6 : 7, def.bots == null ? 7 : def.bots)) : RR.NUM_CARS - (race.twoPlayer ? 2 : 1);
   const slots = [];
   if (race.twoPlayer) slots.push(nBots, nBots + 1); else slots.push(nBots);   // players line up right behind the bots
@@ -1497,7 +1500,7 @@ RR.createRace = function (opts) {
     } else {
       const o = aiPool[ai++ % aiPool.length];
       // all bots share the best car's base, each with its own pace + driving style so the pack spreads out
-      const R = opts.rival, scale = R ? R.scale : aiScale * (0.90 + rnd() * 0.14);
+      const R = opts.rival, scale = R ? R.scale * RR.racePace(opts.players.map(p => p.carId)) : aiScale * (0.90 + rnd() * 0.14);
       if (R) { const rc = RR.CARS[R.carId]; car = makeCar(Object.assign({}, rc, { name: R.name }), RR.AI_STATS, scale, g); car.rival = true; }   // story-mode rival: their car's look, fair bot pace
       else car = makeCar(o.liv, RR.AI_STATS, scale, g);
       car.player = -1; car.ai = true;
@@ -2209,7 +2212,7 @@ function packBin(d) {
   const o = [], q = v => Math.max(0, Math.min(255, Math.round(v * 4))), h = v => Math.max(0, Math.min(255, Math.round(v * 2)));
   const name = new TextEncoder().encode((d.name || 'Track').slice(0, 40)), themes = Object.keys(RR.THEMES);
   o.push(3, name.length, ...name, Math.min(255, d.w | 0), Math.max(0, themes.indexOf(d.theme)),
-    Math.max(0, TIMES_K.indexOf(d.time || 'day')) | (Math.max(0, DIFF_K.indexOf(d.diff || 'normal')) << 2) | (d.auto ? 16 : 0),
+    Math.max(0, TIMES_K.indexOf(d.time || 'day')) | (Math.max(0, DIFF_K.indexOf(d.diff || 'normal')) << 2) | (d.auto ? 16 : 0) | (d.noCopy ? 32 : 0),
     (Math.min(15, d.laps | 0) << 4) | Math.min(15, d.bots | 0), (d.seed >> 16) & 255, (d.seed >> 8) & 255, d.seed & 255);
   o.push(d.pts.length); d.pts.forEach(p => o.push(h(p[0]), h(p[1])));
   const cuts = d.cuts || []; o.push(cuts.length); cuts.forEach(c => { o.push(c.length); c.forEach(p => o.push(h(p[0]), h(p[1]))); });
@@ -2224,7 +2227,7 @@ function unpackBin(b) {
   const ver = r(); if (ver < 2 || ver > 4) throw new Error('version');
   const n = r(), name = new TextDecoder().decode(b.slice(i, i + n)); i += n;
   const d = { name, w: r(), theme: Object.keys(RR.THEMES)[r()] || 'grass' };
-  const f = r(); d.time = TIMES_K[f & 3] || 'day'; d.diff = DIFF_K[(f >> 2) & 3] || 'normal'; d.auto = !!(f & 16);
+  const f = r(); d.time = TIMES_K[f & 3] || 'day'; d.diff = DIFF_K[(f >> 2) & 3] || 'normal'; d.auto = !!(f & 16); if (f & 32) d.noCopy = true;
   const lb = r(); d.laps = lb >> 4 || 3; d.bots = lb & 15; d.seed = (r() << 16) | (r() << 8) | r();
   const pt = () => [r() / 2, r() / 2], it = () => [r() / 4, r() / 4];
   d.pts = []; for (let k = r(); k > 0; k--) d.pts.push(pt());
@@ -2351,21 +2354,24 @@ function openList(opts) {
       const c = document.createElement('div'); c.className = 'rr-card';
       c.appendChild(thumb(t, 120, 72));
       const info = document.createElement('div'); info.style.flex = '1'; info.style.minWidth = '0';
-      info.innerHTML = '<div class="nm">' + esc(t.name) + '</div><div class="meta">' + (RR.THEMES[t.theme] || RR.THEMES.grass).name + ' · ' + RR.TIMES[t.time || 'day'] + ' · ' + t.laps + ' laps · ' + t.bots + ' bots (' + t.diff + ')' + (isOnline(t) ? ' · <b style="color:#7cff6a">online</b> <b style="color:#ffcf40">#' + t.sharedId + '</b>' : t.fromOnline && t.sharedId ? ' · from online <b style="color:#ffcf40">#' + t.sharedId + '</b>' : ' · offline') + (t.author ? ' · by ' + esc(t.author) : '') + (RR.game.bestOf(t.id) ? ' · best ' + RR.game.bestOf(t.id).toFixed(2) + ' s' : '') + '</div>';
+      info.innerHTML = '<div class="nm">' + (locked(t) ? '&#128274; ' : '') + esc(t.name) + '</div><div class="meta">' + (locked(t) ? '<b style="color:#ffcf40">race only</b> · ' : '') + (RR.THEMES[t.theme] || RR.THEMES.grass).name + ' · ' + RR.TIMES[t.time || 'day'] + ' · ' + t.laps + ' laps · ' + t.bots + ' bots (' + t.diff + ')' + (isOnline(t) ? ' · <b style="color:#7cff6a">online</b> <b style="color:#ffcf40">#' + t.sharedId + '</b>' : t.fromOnline && t.sharedId ? ' · from online <b style="color:#ffcf40">#' + t.sharedId + '</b>' : ' · offline') + (t.author ? ' · by ' + esc(t.author) : '') + (RR.game.bestOf(t.id) ? ' · best ' + RR.game.bestOf(t.id).toFixed(2) + ' s' : '') + '</div>';
       c.appendChild(info);
       const bt = document.createElement('div'); bt.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:260px';
       const mk = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'rr-b ' + cls; b.textContent = label; b.onclick = fn; bt.appendChild(b); return b; };
       if (opts.net) mk('Race here', 'green', () => { closeAll(); opts.onPick(t); });
       else {
-        mk('Race', 'green', () => { if (check(t).errs.length) { edit(t); return; } closeAll(); RR.game.playCustom(t, { from: 'list' }); });
+        mk('Race', 'green', () => { if (check(t).errs.length && !locked(t)) { edit(t); return; } closeAll(); RR.game.playCustom(t, { from: 'list' }); });
         if (RR.game.hasGhost(t.id)) mk('vs Ghost', 'blue', () => { closeAll(); RR.game.playCustom(t, { from: 'list', ghost: true }); });
-        mk('Edit', 'blue', () => edit(t));
-        mk('Copy', '', () => { const n = JSON.parse(JSON.stringify(t)); n.id = newId(); n.name = t.name + ' copy'; store.put(n); draw(); });
+        if (!locked(t)) mk('Edit', 'blue', () => edit(t));
+        if (!locked(t)) mk('Copy', '', () => { const n = JSON.parse(JSON.stringify(t)); n.id = newId(); n.name = t.name + ' copy'; store.put(n); draw(); });
         if (isMine(t)) { const ob = mk(isOnline(t) ? 'Online: ON' : 'Online: OFF', isOnline(t) ? 'green' : '', async () => {
           ob.disabled = true; ob.textContent = '...';
-          try { if (isOnline(t)) await unpublish(t); else await publish(t); } catch (err) { ob.textContent = 'Failed'; setTimeout(draw, 1500); return; }
-          draw(); }); ob.title = 'Online tracks get a short #code and show in Browse online tracks'; }
-        mk('Share', '', () => shareTrack(t, draw));
+          if (!isOnline(t)) { ob.disabled = false; ob.textContent = 'Online: OFF'; askCopies(t, async allow => { t.noCopy = !allow; store.put(t); ob.disabled = true; ob.textContent = '...'; try { await publish(t); } catch (err) { ob.textContent = 'Failed'; setTimeout(draw, 1500); return; } draw(); }); return; }
+          try { await unpublish(t); } catch (err) { ob.textContent = 'Failed'; setTimeout(draw, 1500); return; }
+          draw(); }); ob.title = 'Online tracks get a short #code and show in Browse online tracks';
+          if (isOnline(t)) { const cb = mk(t.noCopy ? '&#128274; Copies: OFF' : 'Copies: ON', t.noCopy ? '' : 'green', async () => { cb.disabled = true; cb.textContent = '...'; t.noCopy = !t.noCopy; store.put(t); try { await publish(t); } catch (err) { t.noCopy = !t.noCopy; store.put(t); cb.textContent = 'Failed'; setTimeout(draw, 1500); return; } draw(); });
+            cb.innerHTML = t.noCopy ? '&#128274; Copies: OFF' : 'Copies: ON'; cb.title = t.noCopy ? 'Other players can race this track but not edit it or save their own copy' : 'Other players can save this track and edit their own copy'; } }
+        if (!locked(t)) mk('Share', '', () => shareTrack(t, draw));
         const del = mk('Delete', '', () => { if (del.dataset.sure) { if (isOnline(t)) api('rpc/unpublish_track', { p_id: t.sharedId, p_dev: RR.game.devId() }).catch(() => {}); store.del(t.id); draw(); } else { del.dataset.sure = 1; del.textContent = 'Sure? Delete'; setTimeout(() => { if (del.isConnected) { delete del.dataset.sure; del.textContent = 'Delete'; } }, 3000); } });
       }
       c.appendChild(bt); L.appendChild(c);
@@ -2394,9 +2400,11 @@ async function loadAnyCode(code) {
     const t = await unpackCode(rows[0].code); t.sharedId = rows[0].id; t.sharedCode = rows[0].code; t.author = rows[0].author; t.fromOnline = true;
     api('rpc/play_track', { p_id: rows[0].id }).catch(() => {}); return t;
   }
-  return unpackCode(code);
+  const t = await unpackCode(code); if (t.noCopy) t.fromOnline = true;   // a race-only track keeps its lock when passed on as a long code
+  return t;
 }
 function isMine(t) { return !t.fromOnline; }
+function locked(t) { return !!(t.fromOnline && t.noCopy); }   // someone else's online track whose maker turned copying off: race it, but no editing/copying
 function isOnline(t) { return isMine(t) && !!t.sharedId && t.online !== false; }
 async function publish(t) {   // put this track online (or update it, keeping its #code)
   const code = await packCode(t);
@@ -2420,6 +2428,11 @@ async function shareTrack(t, redraw) {
       p.querySelector('#cpl').onclick = ev => copy(code, ev.target);
       const b = p.querySelector('#cps'); if (b) b.onclick = () => copy('#' + t.sharedId, b);
     });
+}
+function askCopies(t, done) {
+  pop('<h3 style="margin:0 0 6px">Put "' + esc(t.name) + '" online</h3><p style="margin:0 0 8px;color:#ffc8b8;font-size:13px">Can other players take your map - save it to their tracks and edit their own copy?<br>Either way, everyone can still find it and race on it.</p>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="rr-b green" id="ya">Yes, they can take it</button><button class="rr-b blue" id="no">&#128274; No - race only</button><button class="rr-b" id="x">Cancel</button></div>',
+    (p, close) => { p.querySelector('#x').onclick = close; p.querySelector('#ya').onclick = () => { close(); done(true); }; p.querySelector('#no').onclick = () => { close(); done(false); }; });
 }
 function shortBox(id) { return '<p style="margin:0 0 4px;color:#ffc8b8;font-size:13px">Your track is online! Its code:</p><div style="font:bold 34px \'Trebuchet MS\',sans-serif;color:#ffcf40;letter-spacing:2px">#' + id + '</div><p style="margin:2px 0 6px;color:#ffc8b8;font-size:12px">Friends type it in <b>Paste a track code</b>, or find it in <b>Browse online tracks</b>. Turn Online off or delete the track and the code is freed.</p><button class="rr-b blue" id="cps">Copy #' + id + '</button>'; }
 const save0 = () => (RR.test && RR.test.save ? RR.test.save() : {});
@@ -3668,6 +3681,23 @@ function drawReplayHUD(race, vw, vh) {
 }
 // ---------------- Daily Challenge: the same track, car and twist for everyone today ----------------
 function dayKey(d) { d = d || new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+const DAILY_DAYS = 14;   // today + the 13 days before it can be raced
+function dailyKey() { const d = new Date(); d.setDate(d.getDate() - (state.dailyBack || 0)); return dayKey(d); }
+function dailyDayName(back) { if (!back) return 'Today'; if (back === 1) return 'Yesterday'; const d = new Date(); d.setDate(d.getDate() - back); return back + ' days ago (' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()] + ' ' + d.getDate() + ')'; }
+function dailyStep(n) { state.dailyBack = Math.max(0, Math.min(DAILY_DAYS - 1, (state.dailyBack || 0) + n)); lbFetch('y' + dailyKey(), true); }
+function dailyToMaps() {   // the selected challenge as a My Maps track (same road, laps, stunts and pick-ups)
+  const D = dailyInfo(dailyKey()), src = RR.TRACKS[D.track], E = RR.Editor; if (!E) return;
+  const race = RR.createRace({ trackIndex: D.track, players: [{ carId: D.car }], raceSeed: D.k, autoStunts: D.twist.id === 'stunt' ? { boost: 3, jump: 2, oil: 2, bridge: 1 } : null });
+  const ed = (x, y) => [+(x / RR.TRACK_UNIT - RR.TRACK_MARGIN + 1).toFixed(2), +(y / RR.TRACK_UNIT - RR.TRACK_MARGIN + 1).toFixed(2)];
+  const st = k => (race.stunts || []).filter(q => q.k === k).map(q => ed(q.x, q.y).concat(k === 'boost' ? [0] : []));
+  const pk = D.twist.id === 'nopick' ? [] : race.pickups.map(q => ed(q.x, q.y).concat([D.twist.id === 'nitro' ? 'N' : '']));
+  const id = 'daily' + D.k, d = new Date(Math.floor(D.k / 10000), Math.floor(D.k / 100) % 100 - 1, D.k % 100);
+  const def = { id, name: ('Daily ' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + { none: 'Classic', nopick: 'No Pickups', maxed: 'Maxed', nitro: 'Nitro', stunt: 'Stunt' }[D.twist.id]).slice(0, 24),
+    w: src.w, pts: src.pts.map(q => q.slice()), cuts: (src.cuts || []).map(c => c.map(q => q.slice())), theme: 'grass', time: 'day', laps: D.laps, bots: 7, diff: 'normal', auto: true,
+    treeAt: [], umbAt: [], coneAt: [], pickAt: pk, lampAt: [], boostAt: st('boost'), oilAt: st('oil'), jumpAt: st('jump'), bridgeAt: st('bridge'), seed: D.k % 1000000 };
+  const had = E.store.load().some(t => t.id === id); E.store.put(def);
+  notice((had ? 'Updated' : 'Saved') + ' "' + def.name + '" in My Tracks (Track Maker).' + (D.twist.id === 'maxed' ? '\n(The fully-upgraded car is a race rule, so it isn\'t part of the map.)' : '') + '\nIt has 7 bots - change that in the Track Maker if you want to race it solo.');
+}
 function dailyInfo(k) {
   k = k || dayKey(); let s = k * 2654435761 >>> 0; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const track = (r() * 18) | 0, cars = [0, 1, 2, 3, 4, 5], car = cars[(r() * cars.length) | 0], laps = 1 + ((r() * 3) | 0);
@@ -3675,7 +3705,7 @@ function dailyInfo(k) {
   return { k, track, car, laps, twist: twists[(r() * twists.length) | 0] };
 }
 function startDaily() {
-  const D = dailyInfo(); state.custom = null; state.campK = null; state.driftK = null; state.twoPlayer = false; state.paused = false; state.pauseOpts = false; clearInput();
+  const D = dailyInfo(dailyKey()); state.custom = null; state.campK = null; state.driftK = null; state.twoPlayer = false; state.paused = false; state.pauseOpts = false; clearInput();
   state.track = D.track;
   const race = RR.createRace({ trackIndex: D.track, players: [{ carId: D.car }], raceSeed: D.k, autoStunts: D.twist.id === 'stunt' ? { boost: 3, jump: 2, oil: 2, bridge: 1 } : null });
   race.cars = race.cars.filter(c => c.player >= 0); race.laps = D.laps; race.daily = D;
@@ -3690,11 +3720,14 @@ function finishDaily(race) {
   const me = race.cars[0], D = race.daily, key = 'y' + D.k; save.daily = save.daily || {};
   const t = me.finishTime, prev = save.daily[D.k];
   if (prev == null || t < prev) { save.daily[D.k] = t; persist(); lbAdd(key, t); }
-  statBump('races'); statBump('dailies'); checkChallenges();
+  statBump('races'); if (D.k === dayKey()) statBump('dailies'); checkChallenges();
   state.result = { mode: 'daily', time: t, best: save.daily[D.k], newBest: prev == null || t < prev, D };
   A.stopEngines(); A.play('finish'); go('results'); state.focus = buttons().length - 1; lbFetch(key, true);
 }
-function dailyButtons() { return [B(8, 246, 64, 20, 'Back', () => go('menu')), B(300, 222, 164, 40, 'Play today\'s race', () => startDaily(), { big: 1 })]; }
+function dailyButtons() { const b = state.dailyBack || 0;
+  return [B(8, 246, 64, 20, 'Back', () => go('menu')), B(300, 222, 164, 40, b ? 'Play this race' : 'Play today\'s race', () => startDaily(), { big: 1 }),
+    B(30, 134, 104, 22, '< Earlier day', () => dailyStep(1), { blue: 1 }), B(140, 134, 104, 22, 'Later day >', () => dailyStep(-1), { blue: 1 }),
+    B(30, 162, 214, 22, 'Save this track to My Maps', () => dailyToMaps(), { blue: 1 })]; }
 function drawDailyBoard(key, x0, x1, y0, rows) {
   const B = LBG.boards[key], L = B && B.list; lbFetch(key);
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -3707,17 +3740,18 @@ function drawDailyBoard(key, x0, x1, y0, rows) {
 function drawDaily() {
   menuBG(); ctx.save(); ctx.setTransform(S, 0, 0, S, 0, 0); ctx.fillStyle = 'rgba(10,0,0,0.6)'; ctx.fillRect(0, 0, VW, VH);
   title('Daily Challenge', RR.MOBILE ? 24 : 18); ctx.setTransform(S, 0, 0, S, 0, 0);
-  const D = dailyInfo(), M = RR.MOBILE, best = (save.daily || {})[D.k], now = new Date(), left = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
+  const D = dailyInfo(dailyKey()), M = RR.MOBILE, best = (save.daily || {})[D.k], now = new Date(), left = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
   const x0 = M ? 16 : 30; let y = M ? 56 : 44;
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   const row = (a, b, col) => { ctx.fillStyle = '#ffcf40'; ctx.font = 'bold 10px "Trebuchet MS",sans-serif'; ctx.fillText(a, x0, y); ctx.fillStyle = col || '#fff'; ctx.fillText(b, x0 + 62, y); y += 15; };
+  row('Day', dailyDayName(state.dailyBack || 0), '#7dff9a');
   row('Track', 'Race ' + (D.track + 1) + '  -  ' + D.laps + (D.laps > 1 ? ' laps' : ' lap') + ', solo');
   row('Car', RR.CARS[D.car].name);
   row('Twist', D.twist.name, '#9fe9ff');
   row('Your best', best != null ? fmtTime(best) : 'not raced yet');
-  row('New one in', Math.floor(left / 3600000) + 'h ' + Math.floor(left / 60000) % 60 + 'm');
-  const bx0 = M ? 16 : 260, bx1 = M ? 254 : 460, by = M ? 150 + 60 : 52;
-  ctx.fillStyle = '#ffcf40'; ctx.font = 'bold 10px "Trebuchet MS",sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Today\'s top players', bx0, by - 14);
+  if (!state.dailyBack) row('New one in', Math.floor(left / 3600000) + 'h ' + Math.floor(left / 60000) % 60 + 'm');
+  const bx0 = M ? 16 : 260, bx1 = M ? 254 : 460, by = M ? 240 : 52;
+  ctx.fillStyle = '#ffcf40'; ctx.font = 'bold 10px "Trebuchet MS",sans-serif'; ctx.textAlign = 'left'; ctx.fillText(state.dailyBack ? 'Top players that day' : 'Today\'s top players', bx0, by - 14);
   drawDailyBoard('y' + D.k, bx0, bx1, by, 10);
   ctx.restore(); drawButtons();
 }
@@ -3895,7 +3929,7 @@ function buttonsLandscape() {
         B(...R(20, 22, 415, 100), 'Leaderboards', () => go('boards'), A2),
         B(...R(610, 22, 1000, 100), 'Challenges', () => go('challenges'), A2),
         B(...R(15, 1388, 275, 1495), 'News', () => go('news'), A2),
-        B(...R(275, 1388, 548, 1495), 'Daily', () => { go('daily'); lbFetch('y' + dayKey(), true); state.focus = 1; }, A2),
+        B(...R(275, 1388, 548, 1495), 'Daily', () => { state.dailyBack = 0; go('daily'); lbFetch('y' + dayKey(), true); state.focus = 1; }, A2),
         B(...R(705, 1388, 1005, 1495), 'Options', () => go('options'), A2),
         B(...R(555, 1388, 700, 1495), 'Language', () => notice('Language: English is the only\nlanguage available right now.'), A2),
         B(...R(22, 1175, 505, 1312), 'Online Tracks', () => RR.Editor.browse(), A2),
@@ -3938,7 +3972,7 @@ function buttonsLandscape() {
       if (state.paused) return [
         B(180, 80, 120, 26, 'Resume', () => { state.paused = false; clearInput(); }),
         B(180, 111, 120, 26, 'Restart', () => state.race.mode === 'net' ? notice('An online race can\'t be restarted.\nThe host can pick the next race when it ends.') : state.race.video ? startVideoTest(state.videoMode === 'replay' ? 'replay' : 'drive') : state.race.tut ? startTutorial() : state.race.daily ? startDaily() : state.race.driftTT != null ? startDrift() : state.race.mode === 'ghost' && !state.race.custom ? startGhostRace(state.track) : state.race.camp != null ? startCampRace() : state.race.drift ? startDrift() : state.race.custom ? startCustom() : startRace(state.track)),
-        B(180, 142, 120, 26, 'Quit', () => { if (state.race.mode === 'net') { netLeave(); return; } if (state.race.tut) { finishTutorial(false); return; } if (state.race.camp != null) { state.race = null; A.stopEngines(); go('camp'); return; } if (state.race.driftTT != null) { const k = state.driftK; state.race = null; go('drift'); state.focus = k; return; } if (state.race.custom) { backToCustom(); return; } state.race = null; state.videoMode = null; go('trackselect'); }),
+        B(180, 142, 120, 26, 'Quit', () => { if (state.race.mode === 'net') { netLeave(); return; } if (state.race.tut) { finishTutorial(false); return; } if (state.race.camp != null) { state.race = null; A.stopEngines(); go('camp'); return; } if (state.race.driftTT != null) { const k = state.driftK; state.race = null; go('drift'); state.focus = k; return; } if (state.race.custom) { backToCustom(); return; } if (state.race.daily) { state.race = null; A.stopEngines(); go('daily'); state.focus = 1; return; } state.race = null; state.videoMode = null; go('trackselect'); }),
         B(180, 173, 120, 26, 'Options', () => { state.pauseOpts = true; state.focus = 0; }),
         B(180, 204, 120, 26, 'Photo Mode', () => photoStart()),
       ].concat(RR.MOBILE ? [B(150, 237, 180, 24, 'Song: ' + A.SONGS[A.songIdx].name, () => A.stepSong(1), { song: 1 })] : []);
@@ -4001,7 +4035,7 @@ function relayout(list) {
   if (sc === 'camp') return campLayoutPhone(list);
   if (sc === 'challenges') { const P2 = [[6, 446, 66, 28], [78, 446, 86, 28], [170, 446, 94, 28]]; list.forEach((b, i) => P2[i] && Object.assign(b, { x: P2[i][0], y: P2[i][1], w: P2[i][2], h: P2[i][3] })); return list; }
   if (sc === 'boards') { const P2 = [[10, 420, 70, 32], [100, 420, 70, 32], [190, 420, 70, 32], [8, 60, 60, 24], [72, 60, 62, 24], [138, 60, 60, 24], [202, 60, 60, 24], [60, 372, 150, 26]]; list.forEach((b, i) => P2[i] && Object.assign(b, { x: P2[i][0], y: P2[i][1], w: P2[i][2], h: P2[i][3] })); return list; }
-  if (sc === 'daily') { const P2 = [[10, 440, 80, 30], [100, 432, 160, 40]]; list.forEach((b, i) => P2[i] && Object.assign(b, { x: P2[i][0], y: P2[i][1], w: P2[i][2], h: P2[i][3] })); return list; }
+  if (sc === 'daily') { const P2 = [[10, 440, 80, 30], [100, 432, 160, 40], [16, 150, 115, 26], [139, 150, 115, 26], [16, 182, 238, 26]]; list.forEach((b, i) => P2[i] && Object.assign(b, { x: P2[i][0], y: P2[i][1], w: P2[i][2], h: P2[i][3] })); return list; }
   if (sc === 'news') { const P2 = [[10, 440, 80, 30], [100, 440, 160, 30]]; list.forEach((b, i) => P2[i] && Object.assign(b, { x: P2[i][0], y: P2[i][1], w: P2[i][2], h: P2[i][3] })); return list; }
   if (sc === 'drift') { list.forEach((b, i) => { if (i < RR.DRIFT_LEVELS.length) Object.assign(b, { x: 14 + (i % 2) * 124, y: 70 + ((i / 2) | 0) * 68, w: 118, h: 62 }); else Object.assign(b, { x: 85, y: 432, w: 100, h: 32 }); }); return list; }
   const P = PORTRAIT[sc]; if (!P) return list;
@@ -6102,7 +6136,7 @@ window.addEventListener('pagehide', () => { if (NET.role === 'host' && ROOMS.lis
 
 // ---------------- test / debug hooks ----------------
 RR.test = {
-  voice: () => VOICE, kbd: () => keys, netOv: () => !!NET.overlay, save: () => save, persist, go, net: { hostRoom: (c, m) => hostRoom(c, m), joinRoom: c => joinRoom(c, t => { window.__netStatus = t; }), state: () => ({ ok: NET.ok, role: NET.role, room: NET.room, myId: NET.myId, peers: NET.peers.length, roster: NET.rosterList, chat: NET.chat.map(c => c.id + ':' + c.text) }), toCars: () => { state.net = true; NET.ok = true; netOverlayClose(); go('carselect'); }, chat: w => sendChat(w), pickCustom: d => netPickRace(-1, d) }, pickCar: () => pickCar(), camp: { open: () => openCamp(), pick: k => campPick(k), start: k => { state.campK = k; startCampRace(); }, beat: list => { campSave().beaten = list; persist(); }, cut: () => state.cut && { i: state.cut.i, n: state.cut.shots.length, kind: state.cut.shot().kind } }, playCustom: (d, h) => playCustom(d, h), activate: i => activate(buttons()[i]), loadGhost: i => loadGhost(i), buttonsList: () => buttons().map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })), startRace: (ti, seed, opts) => { if (opts) Object.assign(state, opts); startRace(ti, seed); },
+  voice: () => VOICE, btn: label => { const b = buttons().find(x => x.label === label); if (!b) return false; b.act(); return true; }, btnLabels: () => buttons().map(x => x.label), save: () => save, persist, go, net: { hostRoom: (c, m) => hostRoom(c, m), joinRoom: c => joinRoom(c, t => { window.__netStatus = t; }), state: () => ({ ok: NET.ok, role: NET.role, room: NET.room, myId: NET.myId, peers: NET.peers.length, roster: NET.rosterList, chat: NET.chat.map(c => c.id + ':' + c.text) }), toCars: () => { state.net = true; NET.ok = true; netOverlayClose(); go('carselect'); }, chat: w => sendChat(w), pickCustom: d => netPickRace(-1, d) }, pickCar: () => pickCar(), camp: { open: () => openCamp(), pick: k => campPick(k), start: k => { state.campK = k; startCampRace(); }, beat: list => { campSave().beaten = list; persist(); }, cut: () => state.cut && { i: state.cut.i, n: state.cut.shots.length, kind: state.cut.shot().kind } }, playCustom: (d, h) => playCustom(d, h), activate: i => activate(buttons()[i]), loadGhost: i => loadGhost(i), buttonsList: () => buttons().map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })), startRace: (ti, seed, opts) => { if (opts) Object.assign(state, opts); startRace(ti, seed); },
   // run the current race headless with every car (incl. players) autopiloted
   simulate(seconds, autopilotPlayers) {
     const race = state.race; if (autopilotPlayers) race.cars.forEach(c => c.ai = true);
